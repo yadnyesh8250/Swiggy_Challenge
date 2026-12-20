@@ -8,6 +8,7 @@ import {
   GOAL_CATALOG,
   GoalType,
 } from "@/lib/catalog";
+import { getFallbackStore, safeLoadDropById } from "@/lib/demo-store";
 import { callSwiggyMcpTool, McpTraceEntry } from "@/lib/mcp-client";
 import { prisma } from "@/lib/prisma";
 
@@ -405,13 +406,7 @@ export async function POST(req: NextRequest) {
     const { dropId, persona, prompt } = parsed.data;
     const promptLower = prompt.toLowerCase();
 
-    const drop = await prisma.careDrop.findUnique({
-      where: { id: dropId },
-      include: {
-        items: true,
-        fulfillmentSteps: { orderBy: { sortOrder: "asc" } },
-      },
-    });
+    const drop = await safeLoadDropById(dropId);
 
     if (!drop) {
       return NextResponse.json({ ok: false, error: "Care-Drop not found" }, { status: 404 });
@@ -634,36 +629,67 @@ export async function POST(req: NextRequest) {
       traces.push(foodRes.trace, imRes.trace);
     }
 
-    await prisma.careDropItem.deleteMany({ where: { dropId } });
     const econ = computeDropEconomics(built.items, drop.isFiveDayPass);
+    let updatedDrop = drop;
 
-    const updatedDrop = await prisma.careDrop.update({
-      where: { id: dropId },
-      data: {
-        goalType: built.goalType,
-        totalAmount: econ.finalTotal,
-        dineCashBonus: econ.dineCashBonus,
-        items: {
-          create: built.items.map((item) => ({
-            vertical: item.vertical,
-            title: item.title,
-            subtitle: item.subtitle,
-            restaurantOrStore: item.restaurantOrStore,
-            price: item.price,
-            mrp: item.mrp,
-            proteinGrams: item.proteinGrams,
-            calories: item.calories,
-            isEatRight: item.isEatRight,
-            included: true,
-            icon: item.icon,
-          })),
+    try {
+      await prisma.careDropItem.deleteMany({ where: { dropId } });
+      const dbUpdated = await prisma.careDrop.update({
+        where: { id: dropId },
+        data: {
+          goalType: built.goalType,
+          totalAmount: econ.finalTotal,
+          dineCashBonus: econ.dineCashBonus,
+          items: {
+            create: built.items.map((item) => ({
+              vertical: item.vertical,
+              title: item.title,
+              subtitle: item.subtitle,
+              restaurantOrStore: item.restaurantOrStore,
+              price: item.price,
+              mrp: item.mrp,
+              proteinGrams: item.proteinGrams,
+              calories: item.calories,
+              isEatRight: item.isEatRight,
+              included: true,
+              icon: item.icon,
+            })),
+          },
         },
-      },
-      include: {
-        items: true,
-        fulfillmentSteps: { orderBy: { sortOrder: "asc" } },
-      },
-    });
+        include: {
+          items: true,
+          fulfillmentSteps: { orderBy: { sortOrder: "asc" } },
+        },
+      });
+      updatedDrop = {
+        ...dbUpdated,
+        createdAt: dbUpdated.createdAt.toISOString(),
+        updatedAt: dbUpdated.updatedAt.toISOString(),
+      };
+    } catch {
+      const fb = getFallbackStore();
+      const target = fb.drops.find((d) => d.id === dropId) || drop;
+      target.goalType = built.goalType;
+      target.totalAmount = econ.finalTotal;
+      target.dineCashBonus = econ.dineCashBonus;
+      target.updatedAt = new Date().toISOString();
+      target.items = built.items.map((item, idx) => ({
+        id: `${dropId}-ai-${idx + 1}`,
+        dropId,
+        vertical: item.vertical,
+        title: item.title,
+        subtitle: item.subtitle,
+        restaurantOrStore: item.restaurantOrStore,
+        price: item.price,
+        mrp: item.mrp,
+        proteinGrams: item.proteinGrams,
+        calories: item.calories,
+        isEatRight: item.isEatRight,
+        included: true,
+        icon: item.icon,
+      }));
+      updatedDrop = target;
+    }
 
     const narration = await generateOptionalLlmNarration(persona, prompt, built.reason);
     const itemsSummary: ConciergeItemDetail[] = updatedDrop.items.map((i) => ({

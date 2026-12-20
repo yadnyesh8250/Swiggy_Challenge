@@ -1,9 +1,9 @@
 import React from "react";
 import { CAMPUS_LOCATIONS } from "@/lib/catalog";
+import { safeLoadStudioData } from "@/lib/demo-store";
 import { orchestrateGoalDiscovery } from "@/lib/mcp-client";
 import { getOrCreateOAuthSession } from "@/lib/oauth";
-import { prisma } from "@/lib/prisma";
-import { CareDropDTO, OAuthStatusDTO, ParentUserDTO, StudentUserDTO } from "@/lib/types";
+import { OAuthStatusDTO } from "@/lib/types";
 import CareDropStudio from "@/components/CareDropStudio";
 
 export const dynamic = "force-dynamic";
@@ -14,80 +14,8 @@ export default async function HomePage({
   searchParams: Promise<{ oauth?: string; reason?: string; view?: string }>;
 }) {
   const params = await searchParams;
-  const [rawDrops, session, studentRow, parentRow] = await Promise.all([
-    prisma.careDrop.findMany({
-      include: {
-        items: true,
-        fulfillmentSteps: { orderBy: { sortOrder: "asc" } },
-      },
-      orderBy: { createdAt: "desc" },
-    }),
-    getOrCreateOAuthSession(),
-    prisma.studentUser.findUnique({ where: { id: "student-aarav" } }),
-    prisma.parentUser.findUnique({
-      where: { id: "parent-sunita" },
-      include: { linkedStudent: true },
-    }),
-  ]);
-
-  const initialDrops: CareDropDTO[] = rawDrops.map((d) => ({
-    ...d,
-    createdAt: d.createdAt.toISOString(),
-    updatedAt: d.updatedAt.toISOString(),
-  }));
-
-  const initialStudent: StudentUserDTO = studentRow
-    ? {
-        id: studentRow.id,
-        fullName: studentRow.fullName,
-        collegeEmail: studentRow.collegeEmail,
-        phone: studentRow.phone,
-        collegeName: studentRow.collegeName,
-        hostelGate: studentRow.hostelGate,
-        isStudentVerified: studentRow.isStudentVerified,
-        familyCode: studentRow.familyCode,
-      }
-    : {
-        id: "student-aarav",
-        fullName: "Aarav Sharma",
-        collegeEmail: "aarav.sharma@nmims.edu.in",
-        phone: "+91 98765-43210",
-        collegeName: "NMIMS Shirpur",
-        hostelGate: "Hostel Block C Main Gate",
-        isStudentVerified: true,
-        familyCode: "FAM-8250",
-      };
-
-  const initialParent: ParentUserDTO = parentRow
-    ? {
-        id: parentRow.id,
-        fullName: parentRow.fullName,
-        relation: parentRow.relation,
-        phone: parentRow.phone,
-        isPhoneVerified: parentRow.isPhoneVerified,
-        linkedStudentId: parentRow.linkedStudentId,
-        linkedStudent: parentRow.linkedStudent
-          ? {
-              id: parentRow.linkedStudent.id,
-              fullName: parentRow.linkedStudent.fullName,
-              collegeEmail: parentRow.linkedStudent.collegeEmail,
-              phone: parentRow.linkedStudent.phone,
-              collegeName: parentRow.linkedStudent.collegeName,
-              hostelGate: parentRow.linkedStudent.hostelGate,
-              isStudentVerified: parentRow.linkedStudent.isStudentVerified,
-              familyCode: parentRow.linkedStudent.familyCode,
-            }
-          : null,
-      }
-    : {
-        id: "parent-sunita",
-        fullName: "Mrs. Sunita Sharma",
-        relation: "Mother",
-        phone: "+91 98204-55102",
-        isPhoneVerified: true,
-        linkedStudentId: initialStudent.id,
-        linkedStudent: initialStudent,
-      };
+  const [{ drops: initialDrops, student: initialStudent, parent: initialParent }, session] =
+    await Promise.all([safeLoadStudioData(), getOrCreateOAuthSession()]);
 
   const isConnected = Boolean(session.accessToken);
   const initialOAuth: OAuthStatusDTO = {

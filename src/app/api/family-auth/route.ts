@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { getFallbackStore, safeLoadStudioData } from "@/lib/demo-store";
 import { prisma } from "@/lib/prisma";
 
 const FamilyAuthSchema = z.object({
@@ -21,32 +22,20 @@ const FamilyAuthSchema = z.object({
 });
 
 async function fetchAccounts() {
-  const [student, parent] = await Promise.all([
-    prisma.studentUser.findUnique({ where: { id: "student-aarav" } }),
-    prisma.parentUser.findUnique({
-      where: { id: "parent-sunita" },
-      include: { linkedStudent: true },
-    }),
-  ]);
-  return { student, parent };
+  const data = await safeLoadStudioData();
+  return { student: data.student, parent: data.parent };
 }
 
 export async function GET() {
-  try {
-    const accounts = await fetchAccounts();
-    return NextResponse.json({ ok: true, ...accounts });
-  } catch (err) {
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : "Failed to load accounts" },
-      { status: 500 }
-    );
-  }
+  const accounts = await fetchAccounts();
+  return NextResponse.json({ ok: true, ...accounts });
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const parsed = FamilyAuthSchema.parse(body);
+    const fb = getFallbackStore();
 
     if (parsed.action === "student_send_otp") {
       const email = parsed.collegeEmail?.trim().toLowerCase() || "aarav.sharma@nmims.edu.in";
@@ -72,23 +61,33 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      await prisma.studentUser.update({
-        where: { id: "student-aarav" },
-        data: {
-          isStudentVerified: true,
-          ...(parsed.collegeEmail ? { collegeEmail: parsed.collegeEmail.trim() } : {}),
-          ...(parsed.phone ? { phone: parsed.phone.trim() } : {}),
-        },
-      });
+      try {
+        await prisma.studentUser.update({
+          where: { id: "student-aarav" },
+          data: {
+            isStudentVerified: true,
+            ...(parsed.collegeEmail ? { collegeEmail: parsed.collegeEmail.trim() } : {}),
+            ...(parsed.phone ? { phone: parsed.phone.trim() } : {}),
+          },
+        });
+      } catch {
+        fb.student.isStudentVerified = true;
+        if (parsed.collegeEmail) fb.student.collegeEmail = parsed.collegeEmail.trim();
+        if (parsed.phone) fb.student.phone = parsed.phone.trim();
+      }
       const accounts = await fetchAccounts();
       return NextResponse.json({ ok: true, ...accounts });
     }
 
     if (parsed.action === "student_logout") {
-      await prisma.studentUser.update({
-        where: { id: "student-aarav" },
-        data: { isStudentVerified: false },
-      });
+      try {
+        await prisma.studentUser.update({
+          where: { id: "student-aarav" },
+          data: { isStudentVerified: false },
+        });
+      } catch {
+        fb.student.isStudentVerified = false;
+      }
       const accounts = await fetchAccounts();
       return NextResponse.json({ ok: true, ...accounts });
     }
@@ -117,13 +116,18 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      await prisma.parentUser.update({
-        where: { id: "parent-sunita" },
-        data: {
-          isPhoneVerified: true,
-          ...(parsed.phone ? { phone: parsed.phone.trim() } : {}),
-        },
-      });
+      try {
+        await prisma.parentUser.update({
+          where: { id: "parent-sunita" },
+          data: {
+            isPhoneVerified: true,
+            ...(parsed.phone ? { phone: parsed.phone.trim() } : {}),
+          },
+        });
+      } catch {
+        fb.parent.isPhoneVerified = true;
+        if (parsed.phone) fb.parent.phone = parsed.phone.trim();
+      }
       const accounts = await fetchAccounts();
       return NextResponse.json({ ok: true, ...accounts });
     }
@@ -131,70 +135,98 @@ export async function POST(req: NextRequest) {
     if (parsed.action === "parent_link_family") {
       const rawCode = (parsed.familyCode || "").trim().toUpperCase();
       const normalized = rawCode === "8250" ? "FAM-8250" : rawCode;
-      const student = await prisma.studentUser.findUnique({
-        where: { familyCode: normalized },
-      });
 
-      if (!student) {
-        return NextResponse.json(
-          {
-            ok: false,
-            error: `No verified student found for code "${rawCode}". Try FAM-8250.`,
-          },
-          { status: 404 }
-        );
+      try {
+        const student = await prisma.studentUser.findUnique({
+          where: { familyCode: normalized },
+        });
+        if (!student) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: `No verified student found for code "${rawCode}". Try FAM-8250.`,
+            },
+            { status: 404 }
+          );
+        }
+        await prisma.parentUser.update({
+          where: { id: "parent-sunita" },
+          data: { isPhoneVerified: true, linkedStudentId: student.id },
+        });
+      } catch {
+        if (normalized !== fb.student.familyCode) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: `No verified student found for code "${rawCode}". Try FAM-8250.`,
+            },
+            { status: 404 }
+          );
+        }
+        fb.parent.isPhoneVerified = true;
+        fb.parent.linkedStudentId = fb.student.id;
+        fb.parent.linkedStudent = fb.student;
       }
-
-      await prisma.parentUser.update({
-        where: { id: "parent-sunita" },
-        data: {
-          isPhoneVerified: true,
-          linkedStudentId: student.id,
-        },
-      });
 
       const accounts = await fetchAccounts();
       return NextResponse.json({ ok: true, ...accounts });
     }
 
     if (parsed.action === "parent_logout") {
-      await prisma.parentUser.update({
-        where: { id: "parent-sunita" },
-        data: {
-          isPhoneVerified: false,
-          linkedStudentId: null,
-        },
-      });
+      try {
+        await prisma.parentUser.update({
+          where: { id: "parent-sunita" },
+          data: { isPhoneVerified: false, linkedStudentId: null },
+        });
+      } catch {
+        fb.parent.isPhoneVerified = false;
+        fb.parent.linkedStudentId = null;
+        fb.parent.linkedStudent = null;
+      }
       const accounts = await fetchAccounts();
       return NextResponse.json({ ok: true, ...accounts });
     }
 
     if (parsed.action === "demo_login_all") {
-      await Promise.all([
-        prisma.studentUser.update({
-          where: { id: "student-aarav" },
-          data: { isStudentVerified: true },
-        }),
-        prisma.parentUser.update({
-          where: { id: "parent-sunita" },
-          data: { isPhoneVerified: true, linkedStudentId: "student-aarav" },
-        }),
-      ]);
+      try {
+        await Promise.all([
+          prisma.studentUser.update({
+            where: { id: "student-aarav" },
+            data: { isStudentVerified: true },
+          }),
+          prisma.parentUser.update({
+            where: { id: "parent-sunita" },
+            data: { isPhoneVerified: true, linkedStudentId: "student-aarav" },
+          }),
+        ]);
+      } catch {
+        fb.student.isStudentVerified = true;
+        fb.parent.isPhoneVerified = true;
+        fb.parent.linkedStudentId = fb.student.id;
+        fb.parent.linkedStudent = fb.student;
+      }
       const accounts = await fetchAccounts();
       return NextResponse.json({ ok: true, ...accounts });
     }
 
     if (parsed.action === "demo_reset_auth") {
-      await Promise.all([
-        prisma.studentUser.update({
-          where: { id: "student-aarav" },
-          data: { isStudentVerified: false },
-        }),
-        prisma.parentUser.update({
-          where: { id: "parent-sunita" },
-          data: { isPhoneVerified: false, linkedStudentId: null },
-        }),
-      ]);
+      try {
+        await Promise.all([
+          prisma.studentUser.update({
+            where: { id: "student-aarav" },
+            data: { isStudentVerified: false },
+          }),
+          prisma.parentUser.update({
+            where: { id: "parent-sunita" },
+            data: { isPhoneVerified: false, linkedStudentId: null },
+          }),
+        ]);
+      } catch {
+        fb.student.isStudentVerified = false;
+        fb.parent.isPhoneVerified = false;
+        fb.parent.linkedStudentId = null;
+        fb.parent.linkedStudent = null;
+      }
       const accounts = await fetchAccounts();
       return NextResponse.json({ ok: true, ...accounts });
     }

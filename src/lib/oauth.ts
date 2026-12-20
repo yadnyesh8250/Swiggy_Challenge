@@ -20,15 +20,30 @@ export function generatePkcePair(): { codeVerifier: string; codeChallenge: strin
 }
 
 export async function getOrCreateOAuthSession() {
-  return prisma.oAuthSession.upsert({
-    where: { id: "swiggy-default" },
-    update: {},
-    create: {
+  try {
+    return await prisma.oAuthSession.upsert({
+      where: { id: "swiggy-default" },
+      update: {},
+      create: {
+        id: "swiggy-default",
+        selectedAddressId: "addr-nmims-block-c",
+        selectedAddressLabel: "Hostel Block C Main Gate • NMIMS Shirpur",
+      },
+    });
+  } catch {
+    return {
       id: "swiggy-default",
+      clientId: null,
+      accessToken: null,
+      refreshToken: null,
+      expiresAt: null,
+      codeVerifier: null,
+      oauthState: null,
       selectedAddressId: "addr-nmims-block-c",
       selectedAddressLabel: "Hostel Block C Main Gate • NMIMS Shirpur",
-    },
-  });
+      updatedAt: new Date(),
+    };
+  }
 }
 
 export async function registerDynamicClient(redirectUri: string): Promise<{ clientId: string; registeredLive: boolean }> {

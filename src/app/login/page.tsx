@@ -1,65 +1,27 @@
 import React from "react";
 import { CAMPUS_LOCATIONS } from "@/lib/catalog";
+import { safeLoadStudioData } from "@/lib/demo-store";
 import { orchestrateGoalDiscovery } from "@/lib/mcp-client";
 import { getOrCreateOAuthSession } from "@/lib/oauth";
-import { prisma } from "@/lib/prisma";
-import {
-  CareDropDTO,
-  OAuthStatusDTO,
-  ParentUserDTO,
-  StudentUserDTO,
-} from "@/lib/types";
+import { OAuthStatusDTO, ParentUserDTO, StudentUserDTO } from "@/lib/types";
 import CareDropStudio from "@/components/CareDropStudio";
 
 export const dynamic = "force-dynamic";
 
 export default async function LoginPage() {
-  const [rawDrops, studentRow, parentRow, session] = await Promise.all([
-    prisma.careDrop.findMany({
-      include: {
-        items: true,
-        fulfillmentSteps: { orderBy: { sortOrder: "asc" } },
-      },
-      orderBy: { createdAt: "desc" },
-    }),
-    prisma.studentUser.findUnique({ where: { id: "student-aarav" } }),
-    prisma.parentUser.findUnique({
-      where: { id: "parent-sunita" },
-      include: { linkedStudent: true },
-    }),
-    getOrCreateOAuthSession(),
-  ]);
-
-  if (!rawDrops.length) {
-    throw new Error("No CareDrops found in SQLite. Run npx prisma db seed.");
-  }
-
-  const initialDrops: CareDropDTO[] = rawDrops.map((d) => ({
-    ...d,
-    createdAt: d.createdAt.toISOString(),
-    updatedAt: d.updatedAt.toISOString(),
-  }));
+  const [{ drops: initialDrops, student: dbStudent, parent: dbParent }, session] =
+    await Promise.all([safeLoadStudioData(), getOrCreateOAuthSession()]);
 
   const builderDrop =
     initialDrops.find((d) => d.id === "cd-exam-8250") || initialDrops[0];
 
-  // On /login, present both phones starting at the unverified login & family-linking screens
   const initialStudent: StudentUserDTO = {
-    id: studentRow?.id || "student-aarav",
-    fullName: studentRow?.fullName || "Aarav Sharma",
-    collegeEmail: studentRow?.collegeEmail || "aarav.sharma@nmims.edu.in",
-    phone: studentRow?.phone || "+91 98765-43210",
-    collegeName: studentRow?.collegeName || "NMIMS Shirpur",
-    hostelGate: studentRow?.hostelGate || "Hostel Block C Main Gate",
+    ...dbStudent,
     isStudentVerified: false,
-    familyCode: studentRow?.familyCode || "FAM-8250",
   };
 
   const initialParent: ParentUserDTO = {
-    id: parentRow?.id || "parent-sunita",
-    fullName: parentRow?.fullName || "Mrs. Sunita Sharma",
-    relation: parentRow?.relation || "Mother",
-    phone: parentRow?.phone || "+91 98204-55102",
+    ...dbParent,
     isPhoneVerified: false,
     linkedStudentId: null,
     linkedStudent: null,

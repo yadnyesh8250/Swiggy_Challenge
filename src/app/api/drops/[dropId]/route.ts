@@ -6,6 +6,7 @@ import {
   GOAL_CATALOG,
   normalizeGoalType,
 } from "@/lib/catalog";
+import { mutateFallbackDrop, safeLoadDropById } from "@/lib/demo-store";
 import { prisma } from "@/lib/prisma";
 
 const PatchDropSchema = z.object({
@@ -120,19 +121,12 @@ export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ dropId: string }> }
 ) {
-  try {
-    const { dropId } = await context.params;
-    const drop = await getFullDrop(dropId);
-    if (!drop) {
-      return NextResponse.json({ ok: false, error: "Care-Drop not found" }, { status: 404 });
-    }
-    return NextResponse.json({ ok: true, drop });
-  } catch (err) {
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : "Error loading Care-Drop" },
-      { status: 500 }
-    );
+  const { dropId } = await context.params;
+  const drop = await safeLoadDropById(dropId);
+  if (!drop) {
+    return NextResponse.json({ ok: false, error: "Care-Drop not found" }, { status: 404 });
   }
+  return NextResponse.json({ ok: true, drop });
 }
 
 export async function PATCH(
@@ -141,13 +135,35 @@ export async function PATCH(
 ) {
   try {
     const { dropId } = await context.params;
-    const existing = await getFullDrop(dropId);
-    if (!existing) {
-      return NextResponse.json({ ok: false, error: "Care-Drop not found" }, { status: 404 });
-    }
-
     const body = await req.json();
     const parsed = PatchDropSchema.parse(body);
+
+    let existing: Awaited<ReturnType<typeof getFullDrop>> = null;
+    try {
+      existing = await getFullDrop(dropId);
+    } catch {
+      const fallbackMutated = mutateFallbackDrop(
+        dropId,
+        parsed.action || "update_note",
+        parsed as unknown as Record<string, unknown>
+      );
+      if (!fallbackMutated) {
+        return NextResponse.json({ ok: false, error: "Care-Drop not found" }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, drop: fallbackMutated });
+    }
+
+    if (!existing) {
+      const fallbackMutated = mutateFallbackDrop(
+        dropId,
+        parsed.action || "update_note",
+        parsed as unknown as Record<string, unknown>
+      );
+      if (!fallbackMutated) {
+        return NextResponse.json({ ok: false, error: "Care-Drop not found" }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, drop: fallbackMutated });
+    }
 
     if (parsed.action === "switch_goal" && parsed.goalType) {
       const goal = normalizeGoalType(parsed.goalType);
