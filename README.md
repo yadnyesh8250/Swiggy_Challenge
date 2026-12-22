@@ -151,3 +151,12 @@ Covers multi-constraint budget/diet optimization (`<= ₹450`, `<= ₹380`, `<= 
         ├── mcp-client.ts           # @modelcontextprotocol/sdk orchestrator + safety lock
         └── oauth.ts                # PKCE S256 & Dynamic Client Registration helper
 ```
+
+---
+
+## 📚 Additional Documentation
+
+- [System Architecture & Security Guardrails](docs/ARCHITECTURE.md)
+- [API Reference](docs/API_REFERENCE.md)
+- [3-Minute Evaluator Demo Script](docs/DEMO_SCRIPT.md)
+- [Technical Report & Project Overview (PDF)](Swiggy_Care_Drop_Technical_Report.pdf)
